@@ -61,7 +61,7 @@ The version is **pinned**: the reference source, Docker images and docs all use 
 ## Status
 
 - [x] Repository conventions: workflow, branch protection ([CONTRIBUTING.md](CONTRIBUTING.md))
-- [ ] Moodle understanding: a QA analysis of the product
+- [x] Moodle understanding: a QA analysis of the product ([docs/moodle-understanding.md](docs/moodle-understanding.md))
 - [ ] Docker environments: sandbox and test
 - [ ] Claude Code skills and subagents for the QA cycle
 - [ ] Playwright scaffold
