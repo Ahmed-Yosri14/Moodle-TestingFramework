@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# One-shot, idempotent Moodle install. Run by the "install" service on every "up":
+# if the schema already exists it does nothing, so "up" is always safe to repeat.
+set -euo pipefail
+cd /var/www/html
+
+set +e
+runuser -u www-data -- moodle-is-installed
+state=$?
+set -e
+
+case "${state}" in
+    0)
+        echo "moodle-install: Moodle is already installed, nothing to do."
+        exit 0
+        ;;
+    1)
+        echo "moodle-install: no Moodle schema found, installing ${SITE_FULLNAME}..."
+        ;;
+    *)
+        echo "moodle-install: could not check the database (exit ${state})." >&2
+        exit 1
+        ;;
+esac
+
+runuser -u www-data -- php admin/cli/install_database.php \
+    --agree-license \
+    --lang="${SITE_LANG}" \
+    --adminuser="${MOODLE_ADMIN_USER}" \
+    --adminpass="${MOODLE_ADMIN_PASSWORD}" \
+    --adminemail="${ADMIN_EMAIL}" \
+    --fullname="${SITE_FULLNAME}" \
+    --shortname="${SITE_SHORTNAME}" \
+    --supportemail="${ADMIN_EMAIL}" \
+    --noreplyemail="${NOREPLY_EMAIL}"
+
+echo "moodle-install: done."

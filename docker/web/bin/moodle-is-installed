@@ -1,0 +1,26 @@
+#!/usr/bin/env php
+<?php
+// Exit 0 if the Moodle schema exists in the database, 1 if not, 2 if the check failed.
+// Talks to PostgreSQL directly, because Moodle's own bootstrap cannot run before install.
+
+$connection = sprintf(
+    "host='%s' dbname='%s' user='%s' password='%s' connect_timeout=10",
+    addslashes(getenv('MOODLE_DB_HOST') ?: ''),
+    addslashes(getenv('MOODLE_DB_NAME') ?: ''),
+    addslashes(getenv('MOODLE_DB_USER') ?: ''),
+    addslashes(getenv('MOODLE_DB_PASSWORD') ?: '')
+);
+
+$db = @pg_connect($connection);
+if ($db === false) {
+    fwrite(STDERR, "moodle-is-installed: cannot connect to the database\n");
+    exit(2);
+}
+
+$result = pg_query($db, "SELECT to_regclass('public.mdl_config') IS NOT NULL");
+if ($result === false) {
+    fwrite(STDERR, "moodle-is-installed: query failed\n");
+    exit(2);
+}
+
+exit(pg_fetch_result($result, 0, 0) === 't' ? 0 : 1);
