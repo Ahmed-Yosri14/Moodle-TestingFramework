@@ -1,0 +1,155 @@
+# One compose file for every Moodle environment. Each environment is a separate
+# compose project (moodle-sandbox, moodle-test) with its own containers, network
+# and volumes. Do not run this directly: use scripts/moodle.ps1, which layers
+#   docker/env/common.env -> docker/env/<env>.env -> docker/env/secrets.env
+# and passes them as --env-file. Every required variable is guarded with ${VAR:?}.
+
+name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is not set - use scripts/moodle.ps1}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-moodle-image: &moodle-image
+  image: moodle-testing/web:${MOODLE_VERSION:?}-php${PHP_VERSION:?}
+  build:
+    context: ./web
+    args:
+      PHP_IMAGE: ${PHP_IMAGE:?}
+      MOODLE_TAG: ${MOODLE_TAG:?}
+      MOODLE_COMMIT: ${MOODLE_COMMIT:?}
+
+x-moodle-env: &moodle-env
+  MOODLE_WWWROOT: http://localhost:${WEB_PORT:?}
+  MOODLE_DB_HOST: db
+  MOODLE_DB_NAME: ${DB_NAME:?}
+  MOODLE_DB_USER: ${DB_USER:?}
+  MOODLE_DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD missing - scripts/moodle.ps1 generates docker/env/secrets.env}
+  MOODLE_SMTP_HOST: mailpit:1025
+
+services:
+  db:
+    image: ${POSTGRES_IMAGE:?}
+    restart: ${RESTART_POLICY:?}
+    environment:
+      POSTGRES_DB: ${DB_NAME:?}
+      POSTGRES_USER: ${DB_USER:?}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+      - ./snapshots/${ENV_NAME:?}:/snapshots
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    logging: *logging
+
+  mailpit:
+    image: ${MAILPIT_IMAGE:?}
+    restart: ${RESTART_POLICY:?}
+    environment:
+      MP_WEBROOT: /_/mail/
+      MP_MAX_MESSAGES: 1000
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+    logging: *logging
+
+  # One-shot: installs Moodle if the schema is missing, otherwise does nothing.
+  install:
+    <<: *moodle-image
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *moodle-env
+      MOODLE_ADMIN_USER: ${MOODLE_ADMIN_USER:?}
+      MOODLE_ADMIN_PASSWORD: ${MOODLE_ADMIN_PASSWORD:?}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?}
+      NOREPLY_EMAIL: ${NOREPLY_EMAIL:?}
+      SITE_FULLNAME: ${SITE_FULLNAME:?}
+      SITE_SHORTNAME: ${SITE_SHORTNAME:?}
+      SITE_LANG: ${SITE_LANG:?}
+    volumes:
+      - moodledata:/var/www/moodledata
+    command: ["moodle-install"]
+    logging: *logging
+
+  web:
+    <<: *moodle-image
+    restart: ${RESTART_POLICY:?}
+    depends_on:
+      install:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_healthy
+    environment:
+      <<: *moodle-env
+    volumes:
+      - moodledata:/var/www/moodledata
+    ports:
+      # Published on the loopback interface only: not reachable from the network.
+      - "127.0.0.1:${WEB_PORT:?}:80"
+    healthcheck:
+      # Send the public Host header so Moodle does not redirect to its wwwroot.
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null -H \"Host: localhost:${WEB_PORT}\" http://localhost/login/index.php"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      # Probe every 2s while starting (Docker Engine >= 25), so "up --wait" and
+      # "reset" return as soon as Moodle answers instead of on the next 30s tick.
+      start_period: 120s
+      start_interval: 2s
+    logging: *logging
+
+  # Cron runner (profile "cron": sandbox only). The test environment has no cron;
+  # tests run the scheduled/ad-hoc tasks they need explicitly.
+  cron:
+    <<: *moodle-image
+    profiles: ["cron"]
+    restart: ${RESTART_POLICY:?}
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      <<: *moodle-env
+    volumes:
+      - moodledata:/var/www/moodledata
+    command:
+      - bash
+      - -c
+      - |
+        set -u
+        echo "cron: starting (cron.php --keep-alive=60, restarted when it exits)"
+        while true; do
+          runuser -u www-data -- php admin/cli/cron.php --keep-alive=60 \
+            || echo "cron: cron.php exited with status $$?"
+        done
+    logging: *logging
+
+  # Maintenance helper (profile "tools"), used by scripts/moodle.ps1 for
+  # snapshot/reset of moodledata. Never started by "up".
+  tools:
+    <<: *moodle-image
+    profiles: ["tools"]
+    restart: "no"
+    entrypoint: ["bash", "-c"]
+    command: ["echo 'tools: pass a command'"]
+    volumes:
+      - moodledata:/var/www/moodledata
+      - ./snapshots/${ENV_NAME:?}:/snapshots
+    logging: *logging
+
+volumes:
+  dbdata:
+  moodledata:

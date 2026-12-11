@@ -62,9 +62,26 @@ The version is **pinned**: the reference source, Docker images and docs all use 
 
 - [x] Repository conventions: workflow, branch protection ([CONTRIBUTING.md](CONTRIBUTING.md))
 - [x] Moodle understanding: a QA analysis of the product ([docs/moodle-understanding.md](docs/moodle-understanding.md))
-- [ ] Docker environments: sandbox and test
+- [x] Docker environments: sandbox and test ([docs/docker-environments.md](docs/docker-environments.md))
 - [ ] Claude Code skills and subagents for the QA cycle
 - [ ] Playwright scaffold
+
+## Running Moodle locally
+
+Requires Docker Desktop and PowerShell 7. Two isolated Moodle 5.3.2 sites run from one compose file:
+
+| Environment | URL | Use |
+|---|---|---|
+| **sandbox** | http://localhost:8080 | Manual exploration. Data persists, cron on |
+| **test** | http://localhost:8090 | Automated tests. Reset to a fixed baseline before each run, cron off |
+
+```powershell
+./scripts/moodle.ps1 test setup      # first time: install, configure, save the baseline snapshot
+./scripts/moodle.ps1 test reset      # before each test run (~19 s)
+./scripts/moodle.ps1 sandbox up      # start the sandbox
+```
+
+Log in as `admin`. The password is generated per machine in `docker/env/secrets.env` (git-ignored). Captured email is at `/_/mail/` on each site. Full command reference: [docker/README.md](docker/README.md).
 
 ## Local reference source
 
